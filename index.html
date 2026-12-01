@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#080b10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<title>IMU 跌倒监测</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">🫁</div>
+      <div class="brandtext">
+        <div class="t1">IMU 跌倒监测</div>
+        <div class="t2" id="badgeModelText">模型加载中…</div>
+      </div>
+    </div>
+    <div class="pills">
+      <span class="pill" id="badgeFs"><i></i><span id="badgeFsText">50 Hz</span></span>
+      <span class="pill" id="badgeLat"><span id="latText">— ms</span></span>
+    </div>
+  </header>
+
+  <main class="main" id="main">
+
+    <!-- ============ 监测 ============ -->
+    <section class="view active" id="view-monitor">
+
+      <div class="hero" id="stateBox" data-k="none">
+        <div class="hero-icon" id="stateIcon">⏸</div>
+        <div class="hero-name" id="stateName">未开始</div>
+        <div class="hero-sub" id="stateHint">选择数据源，点下方按钮开始</div>
+      </div>
+
+      <div class="bars" id="bars"></div>
+
+      <div class="tags">
+        <span class="tag" id="idleTag">静止：—</span>
+        <span class="tag" id="winTag">窗口：—</span>
+      </div>
+
+      <div class="seg srcseg" id="srcSeg">
+        <button data-src="sensor" class="active">手机传感器</button>
+        <button data-src="replay">回放</button>
+        <button data-src="demo">演示</button>
+      </div>
+
+      <div class="row" id="replayBar" style="display:none">
+        <input type="file" id="fileInput" accept=".csv" multiple style="display:none">
+        <button class="btn ghost small" id="pickBtn">选择 CSV…</button>
+        <span class="hint" id="fileInfo">可多选，按文件名识别标签</span>
+      </div>
+
+      <div class="actions">
+        <button class="btn primary big" id="startBtn">开始监测</button>
+        <button class="btn big" id="stopBtn" disabled>停止</button>
+      </div>
+
+      <div class="chartcard">
+        <div class="chart-title">
+          <span>加速度 <b style="color:#4da3ff">Ax</b> <b style="color:#34d399">Ay</b> <b style="color:#fbbf24">Az</b></span>
+          <span id="accNow">—</span>
+        </div>
+        <canvas id="accCanvas" height="92"></canvas>
+        <div class="chart-title" style="margin-top:10px">
+          <span>角速度 <b style="color:#ff7a45">Gx</b> <b style="color:#c084fc">Gy</b> <b style="color:#22d3ee">Gz</b></span>
+          <span id="gyrNow">—</span>
+        </div>
+        <canvas id="gyrCanvas" height="92"></canvas>
+      </div>
+
+      <p class="footnote">
+        模型为四分类（前跌/后跌/走/跑），训练数据仅 39 个窗口，属流程验证版。
+        没有「静止」类别，靠启发式兜底；跌倒报警需连续命中，确认后 15 秒可取消。
+      </p>
+    </section>
+
+    <!-- ============ 采集 ============ -->
+    <section class="view" id="view-record">
+      <div class="card">
+        <div class="cardtitle">采集一段动作</div>
+        <p class="hint">监测运行时可录。导出的 CSV 用 <b>tools/csv_to_xlsx.py</b> 转成训练脚本能读的 xlsx。</p>
+
+        <label class="frow">
+          <span>动作</span>
+          <select id="recLabel">
+            <option value="01.Forward_Fall">01 向前跌倒</option>
+            <option value="02.Backward_Fall">02 向后跌倒</option>
+            <option value="03.Walking">03 走路</option>
+            <option value="04.Running">04 跑步</option>
+            <option value="05.Idle">05 静止站立（建议新增）</option>
+            <option value="06.SitDown">06 坐下（干扰项）</option>
+          </select>
+        </label>
+
+        <label class="frow">
+          <span>时长</span>
+          <input type="number" id="recDur" value="15" min="1" max="300" step="1">
+          <em>秒</em>
+        </label>
+
+        <div class="row" style="margin-top:14px">
+          <button class="btn" id="recBtn" disabled style="flex:1">● 开始记录</button>
+          <button class="btn" id="expBtn" disabled style="flex:1">导出 CSV</button>
+        </div>
+        <div class="hint" id="recInfo" style="margin-top:10px">先开始监测，再记录。</div>
+      </div>
+
+      <div class="card">
+        <div class="cardtitle">采什么最有用</div>
+        <ul class="tips">
+          <li><b>3–5 个人</b>，每人每类 5–10 次，每次 10–20 秒</li>
+          <li><b>负样本优先</b>：静止站立、坐下、躺下、上下楼、弯腰捡东西 —— 这些是压住误报的关键</li>
+          <li>跌倒要真跌（垫子），录「站立 → 跌 → 躺地不动」整段</li>
+          <li>手机放口袋 / 手持 / 挂胸前都算不同场景，分别录</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============ 日志 ============ -->
+    <section class="view" id="view-log">
+      <div class="card">
+        <div class="cardtitle">事件日志
+          <button class="btn ghost small" id="clearLog">清空</button>
+        </div>
+        <div class="log" id="logList">
+          <div class="log-item"><span class="t">--:--:--</span><span>等待开始…</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 设置 ============ -->
+    <section class="view" id="view-settings">
+
+      <div class="card">
+        <div class="cardtitle">采样与判定</div>
+        <label class="frow">
+          <span>采样率</span>
+          <select id="fsSel">
+            <option value="20">20 Hz</option>
+            <option value="50" selected>50 Hz（训练默认）</option>
+            <option value="100">100 Hz</option>
+            <option value="200">200 Hz</option>
+          </select>
+        </label>
+
+        <div class="frow col">
+          <div class="frow-head"><span>灵敏度（跌倒阈值）</span><b id="thrVal">0.60</b></div>
+          <input type="range" id="thrRange" min="20" max="90" value="60">
+        </div>
+
+        <div class="frow col">
+          <div class="frow-head"><span>连续命中次数</span><b id="needVal">3</b></div>
+          <input type="range" id="needRange" min="1" max="6" value="3">
+        </div>
+
+        <div class="frow col">
+          <div class="frow-head"><span>概率平滑</span><b id="smoothVal">0.35</b></div>
+          <input type="range" id="smoothRange" min="10" max="90" value="35">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="cardtitle">量纲标定</div>
+        <p class="hint">训练数据 1 g ≈ 1420（不是标准 1000 mg），角速度单位约 0.1 °/s。手机数据已自动换算，换设备时点一次标定。</p>
+        <label class="frow"><span>加速度刻度</span><input type="number" id="accScale" value="1.420" step="0.01" min="0.2" max="3"></label>
+        <label class="frow"><span>角速度刻度</span><input type="number" id="gyroScale" value="10.0" step="0.1" min="0.1" max="30"></label>
+        <button class="btn wide" id="calibBtn" style="margin-top:10px">静止 3 秒自动标定</button>
+        <div class="hint" id="calibInfo">用重力把手机读数对齐到训练数据</div>
+      </div>
+
+      <div class="card">
+        <div class="cardtitle">其他</div>
+        <label class="frow"><span>轴序映射</span>
+          <select id="axisMap">
+            <option value="xyz" selected>X→Ax, Y→Ay, Z→Az</option>
+            <option value="xzy">X→Ax, Z→Ay, Y→Az</option>
+            <option value="yxz">Y→Ax, X→Ay, Z→Az</option>
+            <option value="negz">-Z→Ax, X→Ay, Y→Az</option>
+          </select>
+        </label>
+        <label class="frow switchrow"><span>扣除陀螺零偏</span><input type="checkbox" id="biasChk" checked></label>
+        <label class="frow switchrow"><span>监测时保持屏幕常亮</span><input type="checkbox" id="wakeChk"></label>
+      </div>
+
+      <div class="card">
+        <div class="cardtitle">手机端注意事项</div>
+        <ul class="tips">
+          <li>运动传感器只在<b>安全上下文</b>可用：<code>http://localhost</code> 或 HTTPS，直接双击 HTML 不行</li>
+          <li>iOS 需允许「运动与健身」，并且页面必须在前台</li>
+          <li>手机和电脑需在同一个 WiFi；先用 <b>start_web.bat</b> 起服务</li>
+          <li>GitHub Pages / 任意 HTTPS 静态托管都能直接部署这套文件</li>
+        </ul>
+      </div>
+    </section>
+
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button class="tab active" data-tab="monitor"><span class="ti">◎</span><span>监测</span></button>
+    <button class="tab" data-tab="record"><span class="ti">●</span><span>采集</span></button>
+    <button class="tab" data-tab="log"><span class="ti">≡</span><span>日志</span></button>
+    <button class="tab" data-tab="settings"><span class="ti">⚙</span><span>设置</span></button>
+  </nav>
+</div>
+
+<!-- 报警 -->
+<div class="overlay" id="overlay">
+  <div class="alarm-inner">
+    <div class="alarm-icon">🚨</div>
+    <div class="alarm-title">检测到跌倒</div>
+    <div class="alarm-sub" id="alarmSub">请确认状态，超时将升级求助</div>
+    <div class="alarm-count" id="alarmCount">15</div>
+    <button class="btn primary big" id="btnImOk">我没事，取消报警</button>
+    <button class="btn danger big" id="btnHelp">需要帮助（升级）</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="model_data.js"></script>
+<script src="demo_data.js"></script>
+<script src="engine.js"></script>
+<script src="pipeline.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
